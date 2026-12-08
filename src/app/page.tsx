@@ -1,69 +1,322 @@
-import Image from "next/image";
+"use client";
+
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { SelectWilayah } from "@/components/SelectWilayah";
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+
+type ApiResponse<T> = {
+  data?: T;
+  lokasi?: Lokasi;
+  error?: string;
+};
+
+type Wilayah = {
+  code: string;
+  name: string;
+};
+
+type Lokasi = Record<string, string | number | undefined>;
+
+type Cuaca = {
+  local_datetime?: string;
+  t?: number;
+  hu?: number;
+  ws?: number;
+  wd?: string;
+  weather_desc?: string;
+};
+
+async function fetcher<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  const json = (await res.json()) as T & { error?: string };
+  if (!res.ok) throw new Error(json.error || "Gagal mengambil data");
+  return json;
+}
 
 export default function Home() {
+  const [province, setProvince] = useState("");
+  const [regency, setRegency] = useState("");
+  const [district, setDistrict] = useState("");
+  const [village, setVillage] = useState("");
+
+  const provincesQuery = useQuery({
+    queryKey: ["wilayah", "provinces"],
+    queryFn: () => fetcher<ApiResponse<Wilayah[]>>("/wilayah?level=provinces"),
+  });
+
+  const regenciesQuery = useQuery({
+    queryKey: ["wilayah", "regencies", province],
+    queryFn: () =>
+      fetcher<ApiResponse<Wilayah[]>>(
+        `/wilayah?level=regencies&code=${encodeURIComponent(province)}`,
+      ),
+    enabled: Boolean(province),
+  });
+
+  const districtsQuery = useQuery({
+    queryKey: ["wilayah", "districts", regency],
+    queryFn: () =>
+      fetcher<ApiResponse<Wilayah[]>>(
+        `/wilayah?level=districts&code=${encodeURIComponent(regency)}`,
+      ),
+    enabled: Boolean(regency),
+  });
+
+  const villagesQuery = useQuery({
+    queryKey: ["wilayah", "villages", district],
+    queryFn: () =>
+      fetcher<ApiResponse<Wilayah[]>>(
+        `/wilayah?level=villages&code=${encodeURIComponent(district)}`,
+      ),
+    enabled: Boolean(district),
+  });
+
+  const weatherQuery = useQuery({
+    queryKey: ["weather", village],
+    queryFn: () =>
+      fetcher<
+        ApiResponse<Array<{ lokasi?: Lokasi; cuaca?: Cuaca[][] | Cuaca[] }>>
+      >(`/weather?adm4=${encodeURIComponent(village)}`),
+    enabled: Boolean(village),
+  });
+
+  const provinces = provincesQuery.data?.data ?? [];
+  const regencies = regenciesQuery.data?.data ?? [];
+  const districts = districtsQuery.data?.data ?? [];
+  const villages = villagesQuery.data?.data ?? [];
+
+  const wilayahError =
+    provincesQuery.error ||
+    regenciesQuery.error ||
+    districtsQuery.error ||
+    villagesQuery.error;
+
+  const rawCuaca = weatherQuery.data?.data?.[0]?.cuaca ?? [];
+  const listCuaca: Cuaca[] = Array.isArray(rawCuaca[0])
+    ? (rawCuaca as Cuaca[][]).flat()
+    : (rawCuaca as Cuaca[]);
+
+  const lokasi: Lokasi =
+    weatherQuery.data?.lokasi ?? weatherQuery.data?.data?.[0]?.lokasi ?? {};
+
+  const chartData = listCuaca.map((item) => ({
+    waktu: item.local_datetime?.slice(5, 16) ?? "-",
+    suhu: item.t ?? 0,
+    kelembapan: item.hu ?? 0,
+  }));
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+    <main className="min-h-screen bg-white p-6 text-black">
+      <div className="mx-auto max-w-4xl space-y-6">
+        <h1 className="text-xl font-bold">Prakiraan Cuaca</h1>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-4">
+          <SelectWilayah
+            id="province"
+            label="Provinsi"
+            placeholder="Pilih Provinsi"
+            value={province}
+            options={provinces}
+            loading={provincesQuery.isLoading}
+            onChange={(val) => {
+              setProvince(val);
+              setRegency("");
+              setDistrict("");
+              setVillage("");
+            }}
+          />
+
+          <SelectWilayah
+            id="regency"
+            label="Kabupaten / Kota"
+            placeholder="Pilih Kab/Kota"
+            value={regency}
+            options={regencies}
+            loading={regenciesQuery.isLoading}
+            disabled={!province}
+            onChange={(val) => {
+              setRegency(val);
+              setDistrict("");
+              setVillage("");
+            }}
+          />
+
+          <SelectWilayah
+            id="district"
+            label="Kecamatan"
+            placeholder="Pilih Kecamatan"
+            value={district}
+            options={districts}
+            loading={districtsQuery.isLoading}
+            disabled={!regency}
+            onChange={(val) => {
+              setDistrict(val);
+              setVillage("");
+            }}
+          />
+
+          <SelectWilayah
+            id="village"
+            label="Kelurahan / Desa"
+            placeholder="Pilih Kelurahan/Desa"
+            value={village}
+            options={villages}
+            loading={villagesQuery.isLoading}
+            disabled={!district}
+            onChange={setVillage}
+          />
+        </div>
+
+        {wilayahError && (
+          <p className="text-sm text-red-600">
+            Error wilayah:{" "}
+            {wilayahError instanceof Error
+              ? wilayahError.message
+              : "Gagal memuat wilayah"}
           </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+        )}
+
+        {!village && (
+          <p className="text-sm text-gray-600">
+            Pilih wilayah sampai tingkat kelurahan/desa untuk melihat cuaca.
+          </p>
+        )}
+
+        {village && weatherQuery.isLoading && (
+          <p className="text-sm">Loading data cuaca...</p>
+        )}
+
+        {village && weatherQuery.isError && (
+          <div className="border border-gray-300 p-3 text-sm">
+            <p className="text-red-600">
+              Error:{" "}
+              {weatherQuery.error instanceof Error
+                ? weatherQuery.error.message
+                : "Gagal mengambil data cuaca"}
+            </p>
+            <button
+              type="button"
+              onClick={() => weatherQuery.refetch()}
+              className="mt-2 border border-gray-400 px-3 py-1 text-xs"
+            >
+              Coba lagi
+            </button>
+          </div>
+        )}
+
+        {village && weatherQuery.isSuccess && (
+          <>
+            <div className="space-y-1 border border-gray-300 p-4 text-sm">
+              <h2 className="mb-2 text-base font-semibold">Informasi Lokasi</h2>
+              <p>Desa / Kelurahan: {lokasi.desa ?? "-"}</p>
+              <p>Kecamatan: {lokasi.kecamatan ?? "-"}</p>
+              <p>Kabupaten / Kota: {lokasi.kotkab ?? "-"}</p>
+              <p>Provinsi: {lokasi.provinsi ?? "-"}</p>
+              <p>Kode ADM4: {lokasi.adm4 ?? village}</p>
+              <p>
+                Koordinat: {lokasi.lat ?? "-"}, {lokasi.lon ?? "-"}
+              </p>
+              <p>Timezone: {lokasi.timezone ?? "-"}</p>
+            </div>
+
+            {listCuaca.length === 0 ? (
+              <p className="text-sm text-gray-600">
+                Data prakiraan cuaca tidak tersedia.
+              </p>
+            ) : (
+              <>
+                <div className="border border-gray-300 p-4">
+                  <h2 className="mb-3 text-base font-semibold">
+                    Grafik Cuaca
+                  </h2>
+                  <div className="h-64 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={chartData}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="waktu" fontSize={11} />
+                        <YAxis fontSize={11} />
+                        <Tooltip />
+                        <Legend />
+                        <Line
+                          type="monotone"
+                          dataKey="suhu"
+                          name="Suhu (°C)"
+                          stroke="#111111"
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="kelembapan"
+                          name="Kelembapan (%)"
+                          stroke="#737373"
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse border border-gray-300 text-sm">
+                    <thead>
+                      <tr className="bg-gray-100 text-left">
+                        <th className="border border-gray-300 px-3 py-2">
+                          Waktu
+                        </th>
+                        <th className="border border-gray-300 px-3 py-2">
+                          Cuaca
+                        </th>
+                        <th className="border border-gray-300 px-3 py-2">
+                          Suhu
+                        </th>
+                        <th className="border border-gray-300 px-3 py-2">
+                          Kelembapan
+                        </th>
+                        <th className="border border-gray-300 px-3 py-2">
+                          Angin
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {listCuaca.map((item, idx) => (
+                        <tr key={`${item.local_datetime ?? idx}-${idx}`}>
+                          <td className="border border-gray-300 px-3 py-2">
+                            {item.local_datetime ?? "-"}
+                          </td>
+                          <td className="border border-gray-300 px-3 py-2">
+                            {item.weather_desc ?? "-"}
+                          </td>
+                          <td className="border border-gray-300 px-3 py-2">
+                            {item.t ?? "-"} °C
+                          </td>
+                          <td className="border border-gray-300 px-3 py-2">
+                            {item.hu ?? "-"}%
+                          </td>
+                          <td className="border border-gray-300 px-3 py-2">
+                            {item.ws ?? "-"} km/jam ({item.wd ?? "-"})
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </>
+        )}
+
+        <p className="text-xs text-gray-500">
+          Sumber data: BMKG (https://www.bmkg.go.id) &amp; wilayah.id
+        </p>
+      </div>
+    </main>
   );
 }
